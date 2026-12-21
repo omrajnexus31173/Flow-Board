@@ -1,0 +1,39 @@
+{
+  "name": "flow-board-backend",
+  "version": "1.8.3",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "npx nodemon server.js",
+    "test": "node test/e2e.test.js"
+  },
+  "keywords": [
+    "project-management",
+    "kanban",
+    "collaboration",
+    "task-management"
+  ],
+  "author": "Tirth S. Pandya",
+  "license": "ISC",
+  "description": "Collaborative project management platform with Kanban boards",
+  "dependencies": {
+    "bcryptjs": "^3.0.2",
+    "cookie-parser": "^1.4.6",
+    "cors": "^2.8.5",
+    "dotenv": "^16.0.3",
+    "express": "^4.22.2",
+    "express-rate-limit": "^6.10.0",
+    "express-validator": "^7.0.0",
+    "helmet": "^7.0.0",
+    "jsonwebtoken": "^9.0.0",
+    "mongoose": "^7.5.0",
+    "morgan": "^1.10.0"
+  },
+  "devDependencies": {
+    "nodemon": "^3.0.2"
+  },
+  "engines": {
+    "node": ">=18.0.0",
+    "npm": ">=6.0.0"
+  }
+}
