@@ -12,6 +12,9 @@
 process.env.SUPABASE_URL = process.env.SUPABASE_URL || 'https://example.supabase.co';
 process.env.SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || 'test-service-role-key';
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret-that-is-long-enough';
+// Mirrors the backend project's production config: the stable production
+// frontend domain is allowlisted by exact CLIENT_URL match.
+process.env.CLIENT_URL = process.env.CLIENT_URL || 'https://flow-board-sable.vercel.app';
 process.env.NODE_ENV = 'test';
 
 const assert = require('node:assert/strict');
@@ -292,6 +295,25 @@ async function main() {
 
     r = await req('GET', '/api/org', { origin: 'https://evil.example.com' });
     check('unknown cross-origin → 403 Origin is not allowed', r.status === 403 && r.json.message === 'Origin is not allowed', JSON.stringify(r));
+
+    // Regression: login from a deployed Vercel preview URL returned
+    // 403 "Origin is not allowed". Preview URLs are ephemeral
+    // (flow-board-<deployment-hash>-<team>.vercel.app), so they are
+    // allowed by shape over https — never by CLIENT_URL enumeration.
+    r = await req('GET', '/api/org', { origin: 'https://flow-board-cperdq39e-omrajnexus31173.vercel.app' });
+    check('deployed preview origin allowed (401 auth, not 403 CORS)', r.status === 401, JSON.stringify(r));
+
+    r = await req('POST', '/api/auth/register', { origin: 'https://flow-board-cperdq39e-omrajnexus31173.vercel.app', body: {} });
+    check('register from preview origin reaches validation (400, not 403)', r.status === 400, JSON.stringify(r));
+
+    r = await req('GET', '/api/org', { origin: 'https://flow-board-git-main-omrajnexus31173.vercel.app' });
+    check('branch preview origin allowed (401 auth, not 403 CORS)', r.status === 401, JSON.stringify(r));
+
+    r = await req('GET', '/api/org', { origin: 'https://flow-board-evil.vercel.app' });
+    check('bare flow-board-* project domain is not a preview shape → 403', r.status === 403 && r.json.message === 'Origin is not allowed', JSON.stringify(r));
+
+    r = await req('GET', '/api/org', { origin: 'http://flow-board-cperdq39e-omrajnexus31173.vercel.app' });
+    check('non-TLS preview origin → 403', r.status === 403 && r.json.message === 'Origin is not allowed', JSON.stringify(r));
 
     console.log('Auth');
     r = await req('POST', '/api/auth/register', { body: { username: 'ab', email: 'not-an-email', password: '123' } });
