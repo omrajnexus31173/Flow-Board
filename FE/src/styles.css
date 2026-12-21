@@ -1234,6 +1234,15 @@ em { font-family: Georgia, serif; font-style: italic; font-weight: 400; }
   font-size: 13px;
 }
 
+/* Lazy route fallback (Suspense) */
+.auth-loading {
+  min-height: 60vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #8794a6;
+}
+
 /* ============================================================
    ORG / WORKSPACE TABS
    ============================================================ */

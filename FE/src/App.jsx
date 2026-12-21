@@ -1,4 +1,4 @@
-import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { Component, createContext, lazy, Suspense, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 import {
   ArrowRight, BarChart3, Building2, Check, CircleHelp, ClipboardList, Clock3, Command,
@@ -332,6 +332,32 @@ function NotFound() {
   );
 }
 
+// ─── Route error boundary ────────────────────────────────
+// Lazy route chunks can fail after a redeploy (a stale tab holding an old
+// index.html) or crash on render; show a recoverable message instead of a
+// blank white page.
+class RouteErrorBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { error: null };
+  }
+  static getDerivedStateFromError(error) {
+    return { error };
+  }
+  render() {
+    if (this.state.error) {
+      return (
+        <main className="not-found-page">
+          <div className="eyebrow">Something went wrong loading this page</div>
+          <p>Your session is safe. Reloading usually fixes this right away.</p>
+          <button type="button" className="btn btn-primary" onClick={() => window.location.reload()}>Reload page</button>
+        </main>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 // ─── Root ──────────────────────────────────────────────────
 export default function App() {
   return (
@@ -339,7 +365,7 @@ export default function App() {
       <Routes>
         <Route path="/" element={<PublicLayout />}>
           <Route index element={<LandingPage />} />
-          <Route element={<Suspense fallback={<div className="auth-loading" aria-label="Loading page" />}><Outlet /></Suspense>}>
+          <Route element={<RouteErrorBoundary><Suspense fallback={<div className="auth-loading" aria-label="Loading page"><Spinner /></div>}><Outlet /></Suspense></RouteErrorBoundary>}>
             <Route path="about" element={<About />} />
             <Route path="features" element={<FeaturesPage />} />
             <Route path="how-it-works" element={<HowItWorks />} />
@@ -351,7 +377,7 @@ export default function App() {
           <Route path="login"   element={<AuthPage mode="login" />} />
           <Route path="signup"  element={<AuthPage mode="signup" />} />
         </Route>
-        <Route path="/app/*" element={<Suspense fallback={<div className="auth-loading" aria-label="Loading workspace" />}><PrivateRouteGroup /></Suspense>} />
+        <Route path="/app/*" element={<RouteErrorBoundary><Suspense fallback={<div className="auth-loading" aria-label="Loading workspace"><Spinner /></div>}><PrivateRouteGroup /></Suspense></RouteErrorBoundary>} />
         <Route path="*" element={<NotFound />} />
       </Routes>
     </ThemeProvider>
