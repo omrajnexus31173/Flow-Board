@@ -5,7 +5,7 @@
   "buildCommand": "npm --prefix FE install && npm --prefix FE run build",
   "outputDirectory": "FE/dist",
   "rewrites": [
-    { "source": "/api/:path*", "destination": "/api/index" },
+    { "source": "/api/:path*", "destination": "https://flow-board-server-main-01.vercel.app/api/:path*" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }

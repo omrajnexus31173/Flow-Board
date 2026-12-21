@@ -322,7 +322,9 @@ cd BE
 NODE_ENV=production npm start
 ```
 
-Deploy as **one Vercel project from the repository root** (not from `FE/`). The root `vercel.json` builds the Vite app, serves `/api/*` from the Express function in `api/index.js` (which delegates to `BE/`), and falls back to the SPA entry point for deep links such as `/app/organizations`. Same-origin API + frontend means no CORS configuration and no cross-site cookie problems in production.
+Deploy the frontend as **one Vercel project from the repository root**. The root `vercel.json` builds the Vite app and proxies same-origin `/api/*` requests to the existing backend deployment at `https://flow-board-server-main-01.vercel.app`, falling back to the SPA entry point for deep links such as `/app/organizations`. Proxying keeps the HTTP-only refresh cookie first-party in the browser and needs no CORS configuration. (An identical `FE/vercel.json` covers projects whose Root Directory is `FE/`.)
+
+The in-repo backend (`BE/` + `api/index.js`, Supabase-backed) remains the source of truth for redeploying that backend. To serve `/api` from this project's own function instead of the external backend, change the rewrite destination to `/api/index` and set the environment variables below on this project.
 
 | Setting | Value |
 | --- | --- |
@@ -332,7 +334,7 @@ Deploy as **one Vercel project from the repository root** (not from `FE/`). The 
 | Build Command | `npm --prefix FE install && npm --prefix FE run build` |
 | Output Directory | `FE/dist` |
 
-These settings are already committed in the root `vercel.json`, so importing the repo into Vercel is enough. Then set these environment variables (Project → Settings → Environment Variables → Production, then redeploy):
+These settings are already committed in the root `vercel.json`, so importing the repo into Vercel is enough. While `/api` proxies to the existing backend deployment, no environment variables are needed on the frontend project (that backend's env vars live on its own Vercel project). If you switch the rewrite back to this project's Supabase function (`/api/index`), set these variables (Project → Settings → Environment Variables → Production, then redeploy):
 
 - `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`: from your Supabase project (Dashboard → Project Settings → API). Make sure `supabase/schema.sql` has been run in the project's SQL Editor. The service-role key is a server secret — set it only as a server environment variable, never with a `VITE_` prefix.
 - `JWT_SECRET`: a long, random signing secret (`openssl rand -hex 32`).
@@ -375,7 +377,7 @@ Restart the backend after changing environment variables.
 
 ### The frontend cannot reach the API
 
-Check that the backend is running on port `5001`. By default the frontend uses the same-origin `/api` path and Vite proxies it to `http://localhost:5001`, so no `FE/.env` is required. In production, confirm the deployment is the single root project described above and that `SUPABASE_URL`/`SUPABASE_SERVICE_ROLE_KEY`/`JWT_SECRET` are set (a missing variable returns a clear `503 Server is not configured`).
+Check that the backend is running on port `5001`. By default the frontend uses the same-origin `/api` path and Vite proxies it to `http://localhost:5001`, so no `FE/.env` is required. In production, confirm `/api/health` answers (it proxies to the existing backend deployment) and that the rewrite destination in `vercel.json` points at a healthy backend. If you switched the rewrite to this project's own function, confirm `SUPABASE_URL`/`SUPABASE_SERVICE_ROLE_KEY`/`JWT_SECRET` are set (a missing variable returns a clear `503 Server is not configured`).
 
 ### Protected requests return 401 or 403
 

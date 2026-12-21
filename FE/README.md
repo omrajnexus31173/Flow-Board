@@ -13,7 +13,7 @@ Start the backend separately (`cd ../BE && npm run dev`). No `FE/.env` is needed
 
 ## Production deployment
 
-Deploy from the **repository root** as a single Vercel project (frontend + `/api` together). The root `vercel.json` builds this app into `FE/dist` and routes `/api/*` to the backend function. See the "Production builds" section of the root `README.md` for the exact Vercel settings and required environment variables (`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `JWT_SECRET`).
+Deploy from the **repository root** as a single Vercel project. The root `vercel.json` builds this app into `FE/dist` and proxies same-origin `/api/*` to the existing backend deployment (`https://flow-board-server-main-01.vercel.app`); `FE/vercel.json` does the same for projects rooted at `FE/`. No frontend env vars are needed for that setup. See the "Production builds" section of the root `README.md` for details, including how to switch `/api` to this repo's own Supabase-backed function.
 
 ## Pages
 
