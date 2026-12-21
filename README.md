@@ -326,6 +326,8 @@ Deploy the frontend as **one Vercel project from the repository root**. The root
 
 The in-repo backend (`BE/` + `api/index.js`, Supabase-backed) remains the source of truth for redeploying that backend. To serve `/api` from this project's own function instead of the external backend, change the rewrite destination to `/api/index` and set the environment variables below on this project.
 
+**Backend CORS:** the backend must allow the frontend's origin, or browsers get `403 Origin is not allowed` on auth calls. Current backend code allows same-origin requests and any `flow-board-*.vercel.app` domain automatically, plus anything listed in `CLIENT_URL`. If the backend deployment is still running an older build, set `CLIENT_URL=https://flow-board-sable.vercel.app` on the **backend** Vercel project (Settings → Environment Variables) and redeploy it.
+
 | Setting | Value |
 | --- | --- |
 | Root Directory | `./` (repository root) |
@@ -339,7 +341,7 @@ These settings are already committed in the root `vercel.json`, so importing the
 - `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`: from your Supabase project (Dashboard → Project Settings → API). Make sure `supabase/schema.sql` has been run in the project's SQL Editor. The service-role key is a server secret — set it only as a server environment variable, never with a `VITE_` prefix.
 - `JWT_SECRET`: a long, random signing secret (`openssl rand -hex 32`).
 
-`NODE_ENV=production` is set by Vercel automatically. `CLIENT_URL` is not needed for this deployment. Never put backend secrets in frontend environment variables (no `VITE_`-prefixed secrets).
+`NODE_ENV=production` is set by Vercel automatically. `CLIENT_URL` is not needed on the *frontend* project for this deployment (see the backend CORS note above). Never put backend secrets in frontend environment variables (no `VITE_`-prefixed secrets).
 
 The backend can still be deployed on its own if ever needed: create a second Vercel project with Root Directory `BE` (see `BE/vercel.json`), set the same env vars plus `CLIENT_URL` to the frontend origin, and point the frontend's `VITE_API_URL` at it — but the single-project deployment above is the supported, tested setup.
 

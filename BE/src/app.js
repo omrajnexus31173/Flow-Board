@@ -16,11 +16,19 @@ app.disable('x-powered-by');
 if (process.env.NODE_ENV === 'production') app.set('trust proxy', 1);
 app.use(helmet());
 
-// Same-origin in production (the recommended deployment serves the frontend
-// and /api from one Vercel project), so CORS only needs to cover local
-// development and any explicitly configured origins via CLIENT_URL
-// (comma-separated). No hard-coded production domain: a stale entry here
-// silently breaks every redeploy on a new domain.
+// CORS allowlist: local development origins plus any origins configured via
+// CLIENT_URL (comma-separated, set on the BACKEND project). Two further
+// cases are always safe and must not depend on env config, because the
+// public frontend domain changes on every Vercel redeploy — a missing entry
+// otherwise breaks every auth call with 403 "Origin is not allowed":
+//   1. Same-origin requests: the browser Origin host matches the Host the
+//      request was sent to (frontend + /api served by one Vercel project).
+//      CORS exists to restrict *cross*-origin calls, so these pass.
+//   2. This app's own Vercel domains (flow-board-*.vercel.app): covers the
+//      proxied deployment, where the frontend domain (e.g.
+//      flow-board-sable.vercel.app) differs from the backend deployment
+//      domain (flow-board-server-main-01.vercel.app) that receives the
+//      request, plus git/preview deployments of this project.
 const allowedOrigins = [
   'http://127.0.0.1:3000',
   'http://localhost:3000',
@@ -33,15 +41,33 @@ const allowedOrigins = [
   .map((origin) => origin.trim().replace(/\/$/, ''))
   .filter(Boolean);
 
-app.use(cors({
-  origin(origin, callback) {
-    if (!origin || allowedOrigins.includes(origin)) {
-      return callback(null, true);
-    }
-    return callback(new Error('Not allowed by CORS'));
-  },
-  credentials: true,
-}));
+const ownVercelDomain = /^https:\/\/flow-board(?:-[a-z0-9-]+)?\.vercel\.app$/i;
+
+function isAllowedOrigin(origin, req) {
+  if (!origin) return true;
+  if (allowedOrigins.includes(origin)) return true;
+  let originHost;
+  try {
+    originHost = new URL(origin).host;
+  } catch {
+    return false;
+  }
+  const host = req.get('host');
+  if (host && originHost === host) return true;
+  return ownVercelDomain.test(origin);
+}
+
+// The cors `origin` callback does not receive the request, so build the
+// middleware per request to allow the same-origin Host check above.
+app.use((req, res, next) => {
+  cors({
+    credentials: true,
+    origin(origin, callback) {
+      if (isAllowedOrigin(origin, req)) return callback(null, true);
+      return callback(new Error('Not allowed by CORS'));
+    },
+  })(req, res, next);
+});
 app.use(express.json({ limit: '32kb' }));
 app.use(cookieParser());
 app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev'));

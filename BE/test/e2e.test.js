@@ -242,13 +242,14 @@ const app = require('../src/app');
 // HTTP helpers
 // ---------------------------------------------------------------------------
 let base;
-async function req(method, urlPath, { token, cookie, body } = {}) {
+async function req(method, urlPath, { token, cookie, body, origin } = {}) {
   const res = await fetch(`${base}${urlPath}`, {
     method,
     headers: {
       ...(body ? { 'Content-Type': 'application/json' } : {}),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(cookie ? { Cookie: cookie } : {}),
+      ...(origin ? { Origin: origin } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
   });
@@ -278,6 +279,19 @@ async function main() {
     console.log('Health');
     let r = await req('GET', '/api/health');
     check('GET /api/health → 200', r.status === 200 && r.json.message === 'Flow Board API is running', JSON.stringify(r));
+
+    console.log('CORS origins');
+    r = await req('GET', '/api/org', { origin: 'https://flow-board-sable.vercel.app' });
+    check('frontend Vercel origin allowed (401 auth, not 403 CORS)', r.status === 401, JSON.stringify(r));
+
+    r = await req('GET', '/api/org', { origin: base });
+    check('same-origin request allowed (401 auth, not 403 CORS)', r.status === 401, JSON.stringify(r));
+
+    r = await req('POST', '/api/auth/register', { origin: 'https://flow-board-sable.vercel.app', body: {} });
+    check('register from frontend origin reaches validation (400, not 403)', r.status === 400, JSON.stringify(r));
+
+    r = await req('GET', '/api/org', { origin: 'https://evil.example.com' });
+    check('unknown cross-origin → 403 Origin is not allowed', r.status === 403 && r.json.message === 'Origin is not allowed', JSON.stringify(r));
 
     console.log('Auth');
     r = await req('POST', '/api/auth/register', { body: { username: 'ab', email: 'not-an-email', password: '123' } });
