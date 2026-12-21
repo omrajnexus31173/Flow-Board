@@ -343,7 +343,27 @@ These settings are already committed in the root `vercel.json`, so importing the
 
 `NODE_ENV=production` is set by Vercel automatically. `CLIENT_URL` is not needed on the *frontend* project for this deployment (see the backend CORS note above). Never put backend secrets in frontend environment variables (no `VITE_`-prefixed secrets).
 
-The backend can still be deployed on its own if ever needed: create a second Vercel project with Root Directory `BE` (see `BE/vercel.json`), set the same env vars plus `CLIENT_URL` to the frontend origin, and point the frontend's `VITE_API_URL` at it — but the single-project deployment above is the supported, tested setup.
+The backend is deployed as its own Vercel project (Root Directory `BE`, see `BE/vercel.json`), and the frontend project proxies `/api` to it (see the rewrite in the root `vercel.json`). Alternatively, the single-project deployment described above (frontend + `/api/index` function in one project) also works and needs no `CLIENT_URL`.
+
+#### Redeploying the two live projects
+
+Both projects track this repo's `main` branch:
+
+| Project domain | Root Directory | Notes |
+| --- | --- | --- |
+| `flow-board-sable.vercel.app` (frontend) | `./` (repo root) | Builds `FE/` and proxies `/api/*` to the backend project. Root Directory `FE/` (`FE/vercel.json`) is equivalent. |
+| `flow-board-server-main-01.vercel.app` (backend) | `BE/` | `BE/vercel.json` rewrites all requests to the Express app via `BE/api/index.js`. |
+
+Backend project environment variables (Production — set before redeploying; values from the Supabase dashboard → Project Settings → API, never committed to git):
+
+- `SUPABASE_URL` — `https://qicxdbsbmitsdflerfev.supabase.co`
+- `SUPABASE_SERVICE_ROLE_KEY` — service-role secret (server-only)
+- `JWT_SECRET` — long random string (`openssl rand -hex 32`)
+- `CLIENT_URL` — `https://flow-board-sable.vercel.app` (exact production frontend origin; preview URLs are handled by code pattern)
+
+Steps: connect/reconnect both projects to `omrajnexus31173/Flow-Board` @ `main` with the root directories above → set the backend env vars → redeploy the **backend** first and check `https://flow-board-server-main-01.vercel.app/api/health` → redeploy the **frontend** → hard-refresh (Ctrl+Shift+R) and test login on the production domain.
+
+Note: switching the backend to this codebase also switches it to the Supabase database (schema in `supabase/schema.sql`, already applied to the `flow-board` Supabase project) — accounts/data from any previous MongoDB backend are not carried over, so users register fresh.
 
 ## Available scripts
 
