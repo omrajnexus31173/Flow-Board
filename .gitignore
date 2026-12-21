@@ -1,0 +1,16 @@
+# OS / editor
+.DS_Store
+/.vscode
+*.log
+
+# Dependencies & build output (root api/ function + FE/ + BE/)
+node_modules/
+dist/
+build/
+.next/
+.vercel/
+
+# Environment files — never commit secrets
+.env
+.env.*
+!.env.example

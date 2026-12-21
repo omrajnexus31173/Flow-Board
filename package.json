@@ -1,0 +1,28 @@
+{
+  "name": "flow-board",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Flow Board — collaborative Kanban boards for teams. Single Vercel deployment: Vite frontend (FE/) + Express API (api/ → BE/).",
+  "scripts": {
+    "dev": "npm --prefix FE run dev",
+    "build": "npm --prefix FE run build",
+    "start": "node BE/server.js",
+    "test": "npm --prefix BE test"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.2",
+    "cookie-parser": "^1.4.6",
+    "cors": "^2.8.5",
+    "dotenv": "^16.0.3",
+    "express": "^4.22.2",
+    "express-rate-limit": "^6.10.0",
+    "express-validator": "^7.0.0",
+    "helmet": "^7.0.0",
+    "jsonwebtoken": "^9.0.0",
+    "mongoose": "^7.5.0",
+    "morgan": "^1.10.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

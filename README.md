@@ -1,1 +1,390 @@
-# Flow-Board
+# Flow Board
+
+Flow Board is a collaborative project-management application built around organizations, Kanban boards, and cards. Teams can create organizations, invite members, create boards, and move cards through three workflow stages: **Up next**, **In progress**, and **Done**.
+
+The repository is a small monorepo with independent frontend and backend applications:
+
+```text
+flow-board/
+├── FE/                 # Vite + React frontend
+│   ├── src/app/        # Public pages and authenticated workspace routes
+│   ├── src/components/ # UI, landing-page blocks, and workspace components
+│   └── src/lib/api.ts  # Browser API client and auth-token handling
+└── BE/                 # Express API
+    ├── src/routes/     # Auth, organization, board, and card routes
+    ├── src/controllers/
+    ├── src/models/     # Mongoose models
+    └── server.js       # API entry point
+```
+
+## Features
+
+- User registration and login with JWT access tokens.
+- HTTP-only refresh-token cookies and access-token refresh.
+- Organization creation and organization switching.
+- Organization member invitations by username.
+- Board creation, listing, and deletion.
+- Card creation, listing, status updates, and deletion.
+- Role-aware administrative actions for deleting boards and cards.
+- Responsive marketing pages and authenticated workspace UI.
+- Light/dark theme support.
+- MongoDB persistence through Mongoose.
+
+## Technology stack
+
+### Frontend
+
+- Vite 7 and React 19
+- React Router for public, auth, and workspace routes
+- Custom responsive CSS design system
+- Lucide React icons
+
+### Backend
+
+- Node.js and Express
+- MongoDB with Mongoose
+- JWT access and refresh tokens
+- `bcryptjs` (pure JavaScript, no native build) for password and refresh-token hashing
+- CORS, cookie parsing, compression, Morgan, and security middleware dependencies
+- Vercel-compatible server entry point
+
+## Prerequisites
+
+- Node.js 14 or newer. Node.js 18 or newer is recommended for local development.
+- npm 6 or newer.
+- A running MongoDB instance, either local or hosted, such as MongoDB Atlas.
+
+## Installation
+
+Clone the repository and install dependencies for both applications:
+
+```bash
+git clone <repository-url>
+cd flow-board
+
+cd BE
+npm install
+
+cd ../FE
+npm install
+```
+
+## Environment configuration
+
+### Backend
+
+Create `BE/.env`:
+
+```env
+MONGO_URI=mongodb://127.0.0.1:27017/flow-board
+JWT_SECRET=replace-with-a-long-random-secret
+CLIENT_URL=http://localhost:3000
+PORT=5001
+NODE_ENV=development
+```
+
+Required variables:
+
+| Variable | Purpose |
+| --- | --- |
+| `MONGO_URI` | MongoDB connection string. |
+| `JWT_SECRET` | Secret used to sign and verify access and refresh tokens. |
+
+Optional or environment-specific variables:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `CLIENT_URL` | localhost origins on ports 3000/3001/4173 | Comma-separated extra frontend origins accepted by CORS. Not needed for the single-project Vercel deployment (same-origin `/api`). |
+| `PORT` | `5001` | Port used by the Express server. |
+| `NODE_ENV` | unset | Enables production cookie behavior when set to `production`. |
+| `COOKIE_SAMESITE` | `lax` | Refresh-cookie SameSite value. Only set to `none` for a split frontend/API deployment over HTTPS. |
+
+Keep `.env` files out of source control. `BE/.gitignore` already ignores the backend environment file, and the frontend ignores `.env*` files.
+
+### Frontend
+
+The frontend calls the same-origin `/api` path by default — in production the single Vercel project serves the frontend and API together, and in development Vite proxies `/api` to `http://localhost:5001` (see `FE/vite.config.js`). Set `VITE_API_URL` only for a split deployment where the API lives on another origin; it must include the `/api` path because the frontend appends route paths such as `/auth/login` and `/org/` to it.
+
+## Running locally
+
+Start the backend in one terminal:
+
+```bash
+cd BE
+npm run dev
+```
+
+The API is available at `http://localhost:5001`.
+
+Start the frontend in a second terminal:
+
+```bash
+cd FE
+npm run dev
+```
+
+The Vite development server is available at `http://localhost:3000`.
+
+Verify that the API is running:
+
+```bash
+curl http://localhost:5001/api/health
+```
+
+Expected response:
+
+```json
+{"message":"Flow Board API is running"}
+```
+
+No CORS setup is needed locally: the browser only talks to the Vite origin (`http://localhost:3000`), which proxies `/api` to the backend. If you bypass the proxy by setting `VITE_API_URL` to point at the backend directly, set the backend `CLIENT_URL` to the exact frontend origin instead.
+
+## End-to-end user flow
+
+1. Open the frontend and create an account at `/signup`.
+2. The backend creates the user, hashes the password, returns an access token, and sets an HTTP-only refresh-token cookie.
+3. The frontend stores the access token in browser `localStorage` under `flowboard_access_token` and sends it as a Bearer token on protected API requests.
+4. Open `/app/organizations` and create an organization. The creator is added as an organization administrator.
+5. Invite another registered user by username.
+6. Create a board inside the selected organization.
+7. Open the board and create cards. New cards begin in `up_next`.
+8. Move cards between `up_next`, `in_progress`, and `done`.
+9. Organization administrators can remove members and delete boards or cards where supported by the workspace UI and API.
+10. Logout attempts to revoke the refresh session and clears the frontend's locally stored access token.
+
+## Application routes
+
+### Public frontend routes
+
+| Route | Description |
+| --- | --- |
+| `/` | Landing page |
+| `/about` | About page |
+| `/pricing` | Pricing page |
+| `/faq` | Frequently asked questions |
+| `/contact` | Contact page |
+| `/login` | Login form |
+| `/signup` | Registration form |
+| `/privacy` | Privacy page |
+
+### Authenticated frontend routes
+
+| Route | Description |
+| --- | --- |
+| `/app` | Workspace overview |
+| `/app/organizations` | Organizations, members, and boards |
+| `/app/organizations/:orgId/boards/:boardId` | Board and card workspace |
+
+## Backend API
+
+The API base path is `/api`. Protected endpoints use:
+
+```http
+Authorization: Bearer <access-token>
+```
+
+Browser requests also include credentials so the refresh-token cookie can be sent to the authentication endpoints.
+
+### Health
+
+| Method | Endpoint | Auth | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/health` | No | API health check |
+
+### Authentication
+
+| Method | Endpoint | Auth | Body |
+| --- | --- | --- | --- |
+| `POST` | `/api/auth/register` | No | `{ "username": "ada", "email": "ada@example.com", "password": "secret123" }` |
+| `POST` | `/api/auth/login` | No | `{ "email": "ada@example.com", "password": "secret123" }` or use `username` |
+| `POST` | `/api/auth/refresh-token` | Refresh cookie | No body |
+| `POST` | `/api/auth/logout` | Refresh cookie | No body |
+
+Registration and login return an access token. The refresh token is set as an HTTP-only cookie and is not exposed to browser JavaScript.
+
+### Organizations and members
+
+| Method | Endpoint | Auth | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/org/` | Yes | List organizations |
+| `POST` | `/api/org/create` | Yes | Create an organization; creator becomes an admin |
+| `GET` | `/api/org/:id` | Yes | Get one organization |
+| `GET` | `/api/org/:id/members` | Yes | List organization members |
+| `POST` | `/api/org/:orgId/invite` | Yes | Add a registered user by username |
+| `DELETE` | `/api/org/:id/:userId` | Yes | Remove a member |
+
+Create-organization body:
+
+```json
+{
+  "orgName": "Product Team",
+  "description": "Product planning and delivery"
+}
+```
+
+Invite body:
+
+```json
+{
+  "username": "teammate"
+}
+```
+
+### Boards
+
+| Method | Endpoint | Auth | Description |
+| --- | --- | --- | --- |
+| `POST` | `/api/board/:orgId` | Yes | Create a board in an organization |
+| `GET` | `/api/board/:orgId/list` | Yes | List boards in an organization |
+| `DELETE` | `/api/board/:boardId` | Yes | Delete a board; organization admin required |
+
+Create-board body:
+
+```json
+{
+  "name": "Q1 Launch",
+  "description": "Tasks for the Q1 launch"
+}
+```
+
+### Cards
+
+| Method | Endpoint | Auth | Description |
+| --- | --- | --- | --- |
+| `POST` | `/api/card/:boardId` | Yes | Create a card |
+| `GET` | `/api/card/:boardId/list` | Yes | List cards in a board |
+| `PATCH` | `/api/card/:cardId/status` | Yes | Update a card status |
+| `DELETE` | `/api/card/:cardId` | Yes | Delete a card; organization admin required |
+
+Create-card body:
+
+```json
+{
+  "title": "Prepare launch checklist",
+  "description": "Confirm owners and due dates"
+}
+```
+
+Status-update body:
+
+```json
+{
+  "status": "in_progress"
+}
+```
+
+Valid statuses are `up_next`, `in_progress`, and `done`.
+
+## Data model
+
+MongoDB stores the application using these main collections:
+
+- `user`: username, email, password hash, and role (`user` or `admin`).
+- `session`: hashed refresh token, user, request metadata, revocation state, and timestamps.
+- `org`: organization name, description, and creator.
+- `orgMember`: organization-user membership and membership role.
+- `board`: board name, description, organization, and creator.
+- `card`: title, description, status, board, and creator.
+
+The relationship is:
+
+```text
+User ──< OrgMember >── Organization ──< Board ──< Card
+```
+
+## Authentication details
+
+- Passwords are hashed with `bcryptjs` before storage.
+- Access tokens expire after 15 minutes.
+- Refresh tokens expire after 7 days and are stored in an HTTP-only cookie.
+- The frontend adds the access token to protected requests as `Authorization: Bearer ...`.
+- The frontend persists the access token in `localStorage`; use HTTPS and review this choice before production use.
+- Production refresh cookies use `secure` and `sameSite: lax` because the frontend and API are same-origin in the recommended deployment. (Split-domain deployments can set `COOKIE_SAMESITE=none`; that requires HTTPS.)
+
+## Production builds
+
+Build and run the frontend:
+
+```bash
+cd FE
+npm run build
+npm start
+```
+
+Run the backend in production mode:
+
+```bash
+cd BE
+NODE_ENV=production npm start
+```
+
+Deploy as **one Vercel project from the repository root** (not from `FE/`). The root `vercel.json` builds the Vite app, serves `/api/*` from the Express function in `api/index.js` (which delegates to `BE/`), and falls back to the SPA entry point for deep links such as `/app/organizations`. Same-origin API + frontend means no CORS configuration and no cross-site cookie problems in production.
+
+| Setting | Value |
+| --- | --- |
+| Root Directory | `./` (repository root) |
+| Framework Preset | Vite |
+| Install Command | `npm install` |
+| Build Command | `npm --prefix FE install && npm --prefix FE run build` |
+| Output Directory | `FE/dist` |
+
+These settings are already committed in the root `vercel.json`, so importing the repo into Vercel is enough. Then set these environment variables (Project → Settings → Environment Variables → Production, then redeploy):
+
+- `MONGO_URI`: a reachable MongoDB connection string (Atlas SRV string works). Allow Vercel's network access in your database provider (Atlas → Network Access → allow `0.0.0.0/0` if needed).
+- `JWT_SECRET`: a long, random signing secret (`openssl rand -hex 32`).
+
+`NODE_ENV=production` is set by Vercel automatically. `CLIENT_URL` is not needed for this deployment. Never put backend secrets in frontend environment variables (no `VITE_`-prefixed secrets).
+
+The backend can still be deployed on its own if ever needed: create a second Vercel project with Root Directory `BE` (see `BE/vercel.json`), set the same env vars plus `CLIENT_URL` to the frontend origin, and point the frontend's `VITE_API_URL` at it — but the single-project deployment above is the supported, tested setup.
+
+## Available scripts
+
+### Frontend (`FE/`)
+
+```bash
+npm run dev      # Start Vite development server
+npm run build    # Create a production build
+npm start        # Serve the production build
+npm run lint     # Run the configured lint command
+npm run format   # Format the frontend source tree with Prettier
+```
+
+### Backend (`BE/`)
+
+```bash
+npm run dev      # Start the API with nodemon
+npm start        # Start the API with Node.js
+npm test         # End-to-end API tests (in-memory fake models, no MongoDB needed)
+```
+
+## Troubleshooting
+
+### The browser reports a CORS error
+
+In the single-project Vercel deployment the frontend and API are same-origin, so no CORS setup is needed. For local split setups (direct `VITE_API_URL` calls), make sure `BE/.env` contains the exact frontend origin, including scheme and port:
+
+```env
+CLIENT_URL=http://localhost:3000
+```
+
+Restart the backend after changing environment variables.
+
+### The frontend cannot reach the API
+
+Check that the backend is running on port `5001`. By default the frontend uses the same-origin `/api` path and Vite proxies it to `http://localhost:5001`, so no `FE/.env` is required. In production, confirm the deployment is the single root project described above and that `MONGO_URI`/`JWT_SECRET` are set (a missing variable returns a clear `503 Server is not configured`).
+
+### Protected requests return 401 or 403
+
+Register or log in again and confirm that the access token exists in browser storage. Expired access tokens are refreshed automatically; if the refresh cookie has also expired, the app clears the stale token and returns you to `/login`.
+
+### Organization or board data is empty
+
+Confirm that MongoDB is reachable through `MONGO_URI`. Also confirm that the logged-in user is a member of the organization; board and card access is membership-based.
+
+## Project status and considerations
+
+This project is an actively evolving application. The backend ships with end-to-end API tests (`cd BE && npm test`). Before a wider production launch, review authorization coverage for every organization-management endpoint, add UI tests, add request validation to all resources, and decide whether browser `localStorage` is the appropriate access-token storage strategy for the threat model.
+
+## License
+
+The frontend includes an ISC license file in `FE/LICENSE`. Check the repository's licensing requirements before redistributing the complete monorepo.
