@@ -1,14 +1,16 @@
 /**
- * End-to-end API tests with in-memory fake Mongoose models.
+ * End-to-end API tests with an in-memory fake store.
  *
- * No MongoDB (or network) required: the model modules are replaced in the
+ * No Supabase (or network) required: the store module is replaced in the
  * require cache BEFORE the Express app is loaded, so the real controllers,
  * routes, middleware, validation and JWT/cookie logic all run against a
- * small in-memory store that mimics the Mongoose query shapes they use.
+ * small in-memory store implementing the same contract as
+ * BE/src/db/store.js (including FK-style cascades and unique violations).
  *
  * Run: npm test   (from BE/)
  */
-process.env.MONGO_URI = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/flow-board-test';
+process.env.SUPABASE_URL = process.env.SUPABASE_URL || 'https://example.supabase.co';
+process.env.SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || 'test-service-role-key';
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret-that-is-long-enough';
 process.env.NODE_ENV = 'test';
 
@@ -17,199 +19,222 @@ const crypto = require('node:crypto');
 const path = require('node:path');
 
 // ---------------------------------------------------------------------------
-// In-memory fake models
+// In-memory fake store (same shapes/contract as BE/src/db/store.js)
 // ---------------------------------------------------------------------------
-const newId = () => crypto.randomBytes(12).toString('hex');
-const nowIso = () => new Date().toISOString();
-const stores = {
-  users: new Map(),
-  sessions: new Map(),
-  orgs: new Map(),
-  orgMembers: new Map(),
-  boards: new Map(),
-  cards: new Map(),
+const users = new Map();
+const sessions = new Map();
+const orgs = new Map();
+const members = new Map();
+const boards = new Map();
+const cards = new Map();
+
+const isUuid = (v) => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v);
+const now = () => new Date().toISOString();
+const dupError = () => { const e = new Error('duplicate key value violates unique constraint'); e.code = 11000; return e; };
+const memberOf = (orgId, userId) => [...members.values()].find((m) => m.orgId === orgId && m.userId === userId) || null;
+
+const fakeStore = {
+  isUuid,
+
+  // users
+  async findUserById(id) {
+    const u = users.get(id);
+    return u ? { ...u } : null;
+  },
+  async findUserForLogin(identifier) {
+    const byUsername = [...users.values()].find((u) => u.username === identifier);
+    if (byUsername) return { ...byUsername };
+    const byEmail = [...users.values()].find((u) => u.email === identifier.toLowerCase());
+    return byEmail ? { ...byEmail } : null;
+  },
+  async findUserByUsernameOrEmail(username, email) {
+    const found = [...users.values()].find((u) => u.username === username || u.email === email);
+    return found ? { _id: found._id } : null;
+  },
+  async findUserByUsername(username) {
+    const u = [...users.values()].find((x) => x.username === username);
+    return u ? { ...u } : null;
+  },
+  async createUser({ username, email, password, role = 'user' }) {
+    if ([...users.values()].some((u) => u.username === username || u.email === email)) throw dupError();
+    const user = { _id: crypto.randomUUID(), id: undefined, username, email, password, role, createdAt: now(), updatedAt: now() };
+    user.id = user._id;
+    users.set(user._id, user);
+    return { ...user };
+  },
+
+  // sessions
+  async createSession({ userId, refreshTokenHash, ip, userAgent }) {
+    const s = { _id: crypto.randomUUID(), user: userId, refreshTokenHash, ip: ip || 'unknown', userAgent: userAgent || 'unknown', revoked: false, createdAt: now(), updatedAt: now() };
+    sessions.set(s._id, s);
+    return { ...s };
+  },
+  async findActiveSessionsByUser(userId) {
+    return [...sessions.values()].filter((s) => s.user === userId && !s.revoked).map((s) => ({ ...s }));
+  },
+  async getActiveSession(sessionId, userId) {
+    const s = sessions.get(sessionId);
+    return s && s.user === userId && !s.revoked ? { ...s } : null;
+  },
+  async revokeSession(sessionId) {
+    const s = sessions.get(sessionId);
+    if (s) { s.revoked = true; s.updatedAt = now(); }
+  },
+  async updateSessionRefreshHash(sessionId, refreshTokenHash) {
+    const s = sessions.get(sessionId);
+    if (s) { s.refreshTokenHash = refreshTokenHash; s.updatedAt = now(); }
+  },
+
+  // orgs
+  async findOrgById(id) {
+    const o = orgs.get(id);
+    return o ? { ...o } : null;
+  },
+  async findOrgByNameAndCreator(orgName, createdBy) {
+    const o = [...orgs.values()].find((x) => x.orgName === orgName && x.createdBy === createdBy);
+    return o ? { ...o } : null;
+  },
+  async createOrg({ orgName, description, createdBy }) {
+    if ([...orgs.values()].some((o) => o.orgName === orgName && o.createdBy === createdBy)) throw dupError();
+    const org = { _id: crypto.randomUUID(), orgName, description, createdBy, createdAt: now(), updatedAt: now() };
+    orgs.set(org._id, org);
+    return { ...org };
+  },
+  async updateOrg(id, { orgName, description }) {
+    const org = orgs.get(id);
+    if (!org) return null;
+    if ([...orgs.values()].some((o) => o._id !== id && o.orgName === orgName && o.createdBy === org.createdBy)) throw dupError();
+    org.orgName = orgName; org.description = description; org.updatedAt = now();
+    return { ...org };
+  },
+  async deleteOrg(id) {
+    if (!orgs.has(id)) return false;
+    // Mimic FK cascades: members, boards, and cards on those boards.
+    const boardIds = new Set([...boards.values()].filter((b) => b.orgId === id).map((b) => b._id));
+    for (const [cid, card] of cards) if (boardIds.has(card.boardId)) cards.delete(cid);
+    for (const bid of boardIds) boards.delete(bid);
+    for (const [mid, m] of members) if (m.orgId === id) members.delete(mid);
+    orgs.delete(id);
+    return true;
+  },
+  async listOwnedOrgIds(userId) {
+    return [...orgs.values()].filter((o) => o.createdBy === userId).map((o) => o._id);
+  },
+  async listOrgsByIds(ids) {
+    return ids.map((id) => orgs.get(id)).filter(Boolean).map((o) => ({ ...o }));
+  },
+
+  // members
+  async findMembership(orgId, userId) {
+    const m = isUuid(orgId) ? memberOf(orgId, userId) : null;
+    return m ? { ...m } : null;
+  },
+  async isMember(orgId, userId) {
+    return Boolean(memberOf(orgId, userId));
+  },
+  async isAdmin(orgId, userId) {
+    const m = memberOf(orgId, userId);
+    return Boolean(m && m.role === 'admin');
+  },
+  async createMember({ orgId, userId, username, role = 'user' }) {
+    if (memberOf(orgId, userId)) throw dupError();
+    const m = { _id: crypto.randomUUID(), orgId, userId, username, role, createdAt: now() };
+    members.set(m._id, m);
+    return { ...m };
+  },
+  async ensureAdminMember(orgId, userId) {
+    if (!memberOf(orgId, userId)) {
+      const m = { _id: crypto.randomUUID(), orgId, userId, username: undefined, role: 'admin', createdAt: now() };
+      members.set(m._id, m);
+    }
+  },
+  async listMembers(orgId) {
+    return [...members.values()]
+      .filter((m) => m.orgId === orgId)
+      .map((m) => {
+        const u = users.get(m.userId);
+        return {
+          ...m,
+          userId: u ? { _id: u._id, username: u.username, email: u.email } : m.userId,
+          username: m.username || (u && u.username),
+        };
+      });
+  },
+  async removeMember(orgId, userId) {
+    const m = memberOf(orgId, userId);
+    if (!m) return false;
+    members.delete(m._id);
+    return true;
+  },
+  async countAdmins(orgId) {
+    return [...members.values()].filter((m) => m.orgId === orgId && m.role === 'admin').length;
+  },
+  async listMembershipOrgIds(userId) {
+    return [...new Set([...members.values()].filter((m) => m.userId === userId).map((m) => m.orgId))];
+  },
+  async listMemberUserIds(orgIds) {
+    return [...new Set([...members.values()].filter((m) => orgIds.includes(m.orgId)).map((m) => m.userId))];
+  },
+
+  // boards
+  async createBoard({ name, description, orgId, createdBy }) {
+    const b = { _id: crypto.randomUUID(), name, description, orgId, createdBy, createdAt: now(), updatedAt: now() };
+    boards.set(b._id, b);
+    return { ...b };
+  },
+  async listBoardsByOrg(orgId) {
+    return [...boards.values()].filter((b) => b.orgId === orgId).map((b) => ({ ...b }));
+  },
+  async findBoardById(id) {
+    const b = boards.get(id);
+    return b ? { ...b } : null;
+  },
+  async deleteBoard(id) {
+    if (!boards.has(id)) return false;
+    for (const [cid, card] of cards) if (card.boardId === id) cards.delete(cid);
+    boards.delete(id);
+    return true;
+  },
+  async listBoardIdsByOrgs(orgIds) {
+    return [...boards.values()].filter((b) => orgIds.includes(b.orgId)).map((b) => b._id);
+  },
+
+  // cards
+  async createCard({ title, description, boardId, createdBy }) {
+    const c = { _id: crypto.randomUUID(), title, description, status: 'up_next', boardId, createdBy, createdAt: now(), updatedAt: now() };
+    cards.set(c._id, c);
+    return { ...c };
+  },
+  async listCardsByBoard(boardId) {
+    return [...cards.values()].filter((c) => c.boardId === boardId).map((c) => ({ ...c }));
+  },
+  async findCardById(id) {
+    const c = cards.get(id);
+    return c ? { ...c } : null;
+  },
+  async updateCardStatus(id, status) {
+    const c = cards.get(id);
+    if (!c) return null;
+    c.status = status; c.updatedAt = now();
+    return { ...c };
+  },
+  async deleteCard(id) {
+    return cards.delete(id);
+  },
+  async cardStatusCounts(boardIds) {
+    const counts = {};
+    for (const c of cards.values()) {
+      if (boardIds.includes(c.boardId)) counts[c.status] = (counts[c.status] || 0) + 1;
+    }
+    return counts;
+  },
 };
-const uniqueKeys = {
-  users: [['username'], ['email']],
-  orgs: [['orgName', 'createdBy']],
-  orgMembers: [['orgId', 'userId']],
-};
 
-function matches(doc, query) {
-  if (!query || !Object.keys(query).length) return true;
-  return Object.entries(query).every(([key, value]) => {
-    if (key === '$or') return value.some((sub) => matches(doc, sub));
-    if (value && typeof value === 'object' && '$in' in value) {
-      return value.$in.map(String).includes(String(doc[key]));
-    }
-    return String(doc[key]) === String(value);
-  });
+function injectStore() {
+  const resolved = require.resolve(path.join(__dirname, '..', 'src', 'db', 'store.js'));
+  require.cache[resolved] = { id: resolved, filename: resolved, loaded: true, exports: fakeStore };
 }
-
-class Query {
-  constructor(executor) { this._executor = executor; this._populateUserId = false; }
-  select() { return this; }
-  lean() { return this; }
-  sort() { return this; }
-  limit() { return this; }
-  session() { return this; }
-  populate() { this._populateUserId = true; return this; }
-  then(onFulfilled, onRejected) {
-    return Promise.resolve()
-      .then(() => this._executor(this._populateUserId))
-      .then(onFulfilled, onRejected);
-  }
-  catch(onRejected) { return this.then(undefined, onRejected); }
-}
-
-function makeDoc(store, fields, defaults = {}) {
-  const doc = { _id: newId(), ...defaults, ...fields, createdAt: nowIso(), updatedAt: nowIso() };
-  Object.defineProperty(doc, 'save', {
-    enumerable: false,
-    value: async function save() { this.updatedAt = nowIso(); store.set(this._id, this); return this; },
-  });
-  return doc;
-}
-
-function assertUnique(storeName, candidate, exceptId) {
-  for (const keys of uniqueKeys[storeName] || []) {
-    for (const existing of stores[storeName].values()) {
-      if (exceptId && existing._id === exceptId) continue;
-      if (keys.every((k) => String(existing[k]) === String(candidate[k]))) {
-        const err = new Error('E11000 duplicate key error');
-        err.code = 11000;
-        throw err;
-      }
-    }
-  }
-}
-
-function populateMembers(docs) {
-  return docs.map((doc) => {
-    const user = stores.users.get(String(doc.userId));
-    return {
-      ...doc,
-      userId: user ? { _id: user._id, username: user.username, email: user.email } : doc.userId,
-    };
-  });
-}
-
-function makeModel(storeName, defaults = {}) {
-  const store = stores[storeName];
-  const all = (query) => [...store.values()].filter((d) => matches(d, query));
-  const findOneDoc = (query) => all(query)[0] || null;
-
-  return {
-    create: async (fields) => {
-      assertUnique(storeName, fields);
-      const doc = makeDoc(store, fields, defaults);
-      store.set(doc._id, doc);
-      return doc;
-    },
-    findOne: (query) => new Query(() => findOneDoc(query)),
-    find: (query) => new Query((populate) => {
-      const docs = all(query);
-      return populate && storeName === 'orgMembers' ? populateMembers(docs) : docs;
-    }),
-    findById: (id) => new Query(() => store.get(String(id)) || null),
-    findByIdAndUpdate: (id, update) => new Query(() => {
-      const doc = store.get(String(id));
-      if (!doc) return null;
-      Object.assign(doc, (update && update.$set) || update || {});
-      doc.updatedAt = nowIso();
-      return doc;
-    }),
-    findByIdAndDelete: async (id) => {
-      const doc = store.get(String(id)) || null;
-      if (doc) store.delete(String(id));
-      return doc;
-    },
-    findOneAndDelete: (query) => new Query(() => {
-      const doc = findOneDoc(query);
-      if (doc) store.delete(doc._id);
-      return doc;
-    }),
-    updateOne: async (filter, update, options = {}) => {
-      const doc = findOneDoc(filter);
-      if (doc) {
-        Object.assign(doc, (update && update.$set) || {});
-        return { matchedCount: 1, modifiedCount: 1, upsertedCount: 0 };
-      }
-      if (options.upsert) {
-        const fields = { ...filter, ...((update && update.$setOnInsert) || {}) };
-        assertUnique(storeName, fields);
-        const created = makeDoc(store, fields, defaults);
-        store.set(created._id, created);
-        return { matchedCount: 0, modifiedCount: 0, upsertedCount: 1 };
-      }
-      return { matchedCount: 0, modifiedCount: 0, upsertedCount: 0 };
-    },
-    bulkWrite: async () => ({ ok: 1 }), // replaced below with a self-referencing version
-    deleteOne: (query) => new Query(() => {
-      const doc = findOneDoc(query);
-      if (doc) store.delete(doc._id);
-      return { deletedCount: doc ? 1 : 0 };
-    }),
-    deleteMany: async (query) => {
-      const docs = all(query);
-      docs.forEach((d) => store.delete(d._id));
-      return { deletedCount: docs.length };
-    },
-    countDocuments: async (query) => all(query).length,
-    distinct: async (field, query) => [...new Set(all(query).map((d) => String(d[field])))],
-    exists: async (query) => findOneDoc(query),
-    aggregate: async (pipeline) => {
-      let docs = [...store.values()];
-      for (const stage of pipeline) {
-        if (stage.$match) docs = docs.filter((d) => matches(d, stage.$match));
-        if (stage.$group) {
-          const field = stage.$group._id.replace('$', '');
-          const groups = new Map();
-          for (const d of docs) groups.set(d[field], (groups.get(d[field]) || 0) + 1);
-          return [...groups.entries()].map(([_id, count]) => ({ _id, count }));
-        }
-      }
-      return docs;
-    },
-  };
-
-}
-// bulkWrite needs a self-reference; rebuild models with one.
-const models = {};
-for (const [name, model] of Object.entries({
-  user: makeModel('users', { role: 'user' }),
-  session: makeModel('sessions', { revoked: false }),
-  org: makeModel('orgs', {}),
-  orgMember: makeModel('orgMembers', { role: 'user' }),
-  board: makeModel('boards', { description: '' }),
-  card: makeModel('cards', { status: 'up_next', description: '' }),
-})) {
-  model.bulkWrite = async (ops) => {
-    for (const op of ops) {
-      if (op.updateOne) await model.updateOne(op.updateOne.filter, op.updateOne.update, op.updateOne);
-    }
-    return { ok: 1 };
-  };
-  models[name] = model;
-}
-
-function injectModel(relativePath, exportsValue) {
-  const resolved = require.resolve(path.join(__dirname, '..', relativePath));
-  require.cache[resolved] = { id: resolved, filename: resolved, loaded: true, exports: exportsValue };
-}
-injectModel('src/models/user.model.js', models.user);
-injectModel('src/models/session.model.js', models.session);
-injectModel('src/models/org.model.js', models.org);
-injectModel('src/models/orgMember.model.js', models.orgMember);
-injectModel('src/models/board.model.js', models.board);
-injectModel('src/models/card.model.js', models.card);
-
-// Local MongoDB has no replica-set transactions; exercise the fallback path.
-const mongoose = require('mongoose');
-mongoose.startSession = async () => ({
-  withTransaction: async () => { throw new Error('Transaction numbers are only allowed on a replica set'); },
-  endSession: async () => {},
-});
+injectStore();
 
 const app = require('../src/app');
 
@@ -250,7 +275,7 @@ async function main() {
   base = `http://127.0.0.1:${server.address().port}`;
 
   try {
-    console.log('Health'); 
+    console.log('Health');
     let r = await req('GET', '/api/health');
     check('GET /api/health → 200', r.status === 200 && r.json.message === 'Flow Board API is running', JSON.stringify(r));
 
@@ -260,7 +285,6 @@ async function main() {
 
     r = await req('POST', '/api/auth/register', { body: { username: 'alice', email: 'alice@example.com', password: 'secret123' } });
     check('register Alice → 201 + token + refresh cookie', r.status === 201 && !!r.json.accessToken && !!r.cookie, JSON.stringify(r));
-    const aliceToken = r.json.accessToken;
     let aliceCookie = r.cookie;
 
     r = await req('POST', '/api/auth/register', { body: { username: 'alice2', email: 'alice@example.com', password: 'secret123' } });
@@ -287,6 +311,7 @@ async function main() {
     r = await req('POST', '/api/org/create', { token: aliceLoginToken, body: { orgName: 'Product Team', description: 'Shipping things' } });
     check('create org → 201', r.status === 201 && r.json.org && r.json.org.orgName === 'Product Team', JSON.stringify(r));
     const orgId = r.json.org._id;
+    check('org id is a uuid', isUuid(orgId), orgId);
 
     r = await req('POST', '/api/org/create', { token: aliceLoginToken, body: { orgName: 'Product Team', description: 'dup' } });
     check('create same-name org → 200 existing restored', r.status === 200 && r.json.org._id === orgId, JSON.stringify(r));
@@ -371,9 +396,9 @@ async function main() {
 
     r = await req('GET', `/api/card/${boardId}/list`, { token: aliceLoginToken });
     check('cards of deleted board → 404 (no orphans)', r.status === 404, JSON.stringify(r));
-    check('card documents were cascade-deleted', ![...stores.cards.values()].some((c) => c._id === orphanCardId));
+    check('card documents were cascade-deleted', ![...cards.values()].some((c) => c._id === orphanCardId));
 
-    console.log('Organization deletion (transaction fallback)');
+    console.log('Organization deletion (DB cascade)');
     r = await req('POST', '/api/org/create', { token: aliceLoginToken, body: { orgName: 'Temp Org', description: '' } });
     const tempOrgId = r.json.org._id;
     r = await req('POST', `/api/board/${tempOrgId}`, { token: aliceLoginToken, body: { name: 'Temp Board' } });
@@ -385,10 +410,9 @@ async function main() {
 
     r = await req('GET', `/api/org/${tempOrgId}`, { token: aliceLoginToken });
     check('deleted org is gone → 403 for ex-member', r.status === 403, JSON.stringify(r));
-    check('org boards/cards cascade-deleted', ![...stores.boards.values()].some((b) => b._id === tempBoardId) && ![...stores.cards.values()].some((c) => c.title === 'Temp card'));
+    check('org boards/cards cascade-deleted', ![...boards.values()].some((b) => b._id === tempBoardId) && ![...cards.values()].some((c) => c.title === 'Temp card'));
 
     console.log('Member removal & logout');
-    // resolve Bob's user id via members list (populated userId._id)
     r = await req('GET', `/api/org/${orgId}/members`, { token: aliceLoginToken });
     const bobMember = r.json.members.find((m) => m.userId.username === 'bob');
     check('found Bob member record', !!bobMember, JSON.stringify(r));
