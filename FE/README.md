@@ -13,7 +13,7 @@ Start the backend separately (`cd ../BE && npm run dev`). No `FE/.env` is needed
 
 ## Production deployment
 
-Deploy from the **repository root** as a single Vercel project (frontend + `/api` together). The root `vercel.json` builds this app into `FE/dist` and routes `/api/*` to the backend function. See the "Production builds" section of the root `README.md` for the exact Vercel settings and required environment variables (`MONGO_URI`, `JWT_SECRET`).
+Deploy from the **repository root** as a single Vercel project (frontend + `/api` together). The root `vercel.json` builds this app into `FE/dist` and routes `/api/*` to the backend function. See the "Production builds" section of the root `README.md` for the exact Vercel settings and required environment variables (`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `JWT_SECRET`).
 
 ## Pages
 

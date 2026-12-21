@@ -7,13 +7,13 @@ The repository is a small monorepo with independent frontend and backend applica
 ```text
 flow-board/
 ├── FE/                 # Vite + React frontend
-│   ├── src/app/        # Public pages and authenticated workspace routes
-│   ├── src/components/ # UI, landing-page blocks, and workspace components
-│   └── src/lib/api.ts  # Browser API client and auth-token handling
+│   ├── src/            # Public pages, auth screens, workspace UI (App.jsx, AppPrivate.jsx, PublicPages.jsx)
+│   └── src/lib/api.js  # Browser API client and auth-token handling
+├── api/                # Vercel function entry (delegates to BE/)
 └── BE/                 # Express API
     ├── src/routes/     # Auth, organization, board, and card routes
     ├── src/controllers/
-    ├── src/models/     # Mongoose models
+    ├── src/db/         # Supabase client + data-access store
     └── server.js       # API entry point
 ```
 
@@ -28,7 +28,7 @@ flow-board/
 - Role-aware administrative actions for deleting boards and cards.
 - Responsive marketing pages and authenticated workspace UI.
 - Light/dark theme support.
-- MongoDB persistence through Mongoose.
+- Supabase (Postgres) persistence; IDs are UUIDs, deletes cascade via foreign keys.
 
 ## Technology stack
 
@@ -42,17 +42,17 @@ flow-board/
 ### Backend
 
 - Node.js and Express
-- MongoDB with Mongoose
+- Supabase Postgres via `@supabase/supabase-js` (service-role key, server-side only; Row Level Security enabled with no anon access)
 - JWT access and refresh tokens
 - `bcryptjs` (pure JavaScript, no native build) for password and refresh-token hashing
-- CORS, cookie parsing, compression, Morgan, and security middleware dependencies
+- CORS, cookie parsing, Morgan, and security middleware dependencies
 - Vercel-compatible server entry point
 
 ## Prerequisites
 
-- Node.js 14 or newer. Node.js 18 or newer is recommended for local development.
+- Node.js 18 or newer.
 - npm 6 or newer.
-- A running MongoDB instance, either local or hosted, such as MongoDB Atlas.
+- A Supabase project (free tier works). Create it at supabase.com, then run `supabase/schema.sql` in its SQL Editor to create the tables.
 
 ## Installation
 
@@ -76,7 +76,8 @@ npm install
 Create `BE/.env`:
 
 ```env
-MONGO_URI=mongodb://127.0.0.1:27017/flow-board
+SUPABASE_URL=https://your-project-ref.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=replace-with-your-service-role-key
 JWT_SECRET=replace-with-a-long-random-secret
 CLIENT_URL=http://localhost:3000
 PORT=5001
@@ -87,7 +88,8 @@ Required variables:
 
 | Variable | Purpose |
 | --- | --- |
-| `MONGO_URI` | MongoDB connection string. |
+| `SUPABASE_URL` | Supabase project URL (Dashboard → Project Settings → API). |
+| `SUPABASE_SERVICE_ROLE_KEY` | Service-role key (server-side only — bypasses RLS; never expose in the frontend). |
 | `JWT_SECRET` | Secret used to sign and verify access and refresh tokens. |
 
 Optional or environment-specific variables:
@@ -277,14 +279,16 @@ Valid statuses are `up_next`, `in_progress`, and `done`.
 
 ## Data model
 
-MongoDB stores the application using these main collections:
+Supabase Postgres stores the application in these tables (see `supabase/schema.sql`):
 
-- `user`: username, email, password hash, and role (`user` or `admin`).
-- `session`: hashed refresh token, user, request metadata, revocation state, and timestamps.
-- `org`: organization name, description, and creator.
-- `orgMember`: organization-user membership and membership role.
-- `board`: board name, description, organization, and creator.
-- `card`: title, description, status, board, and creator.
+- `users`: username, email, password hash, and role (`user` or `admin`).
+- `sessions`: hashed refresh token, user, request metadata, revocation state, and timestamps.
+- `orgs`: organization name, description, and creator.
+- `org_members`: organization-user membership and membership role.
+- `boards`: board name, description, organization, and creator.
+- `cards`: title, description, status, board, and creator.
+
+Foreign keys cascade on delete, so deleting a board removes its cards and deleting an organization removes its members, boards, and cards atomically. Row Level Security is enabled with no policies — only the backend's service-role key can access the data.
 
 The relationship is:
 
@@ -330,7 +334,7 @@ Deploy as **one Vercel project from the repository root** (not from `FE/`). The 
 
 These settings are already committed in the root `vercel.json`, so importing the repo into Vercel is enough. Then set these environment variables (Project → Settings → Environment Variables → Production, then redeploy):
 
-- `MONGO_URI`: a reachable MongoDB connection string (Atlas SRV string works). Allow Vercel's network access in your database provider (Atlas → Network Access → allow `0.0.0.0/0` if needed).
+- `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`: from your Supabase project (Dashboard → Project Settings → API). Make sure `supabase/schema.sql` has been run in the project's SQL Editor. The service-role key is a server secret — set it only as a server environment variable, never with a `VITE_` prefix.
 - `JWT_SECRET`: a long, random signing secret (`openssl rand -hex 32`).
 
 `NODE_ENV=production` is set by Vercel automatically. `CLIENT_URL` is not needed for this deployment. Never put backend secrets in frontend environment variables (no `VITE_`-prefixed secrets).
@@ -354,7 +358,7 @@ npm run format   # Format the frontend source tree with Prettier
 ```bash
 npm run dev      # Start the API with nodemon
 npm start        # Start the API with Node.js
-npm test         # End-to-end API tests (in-memory fake models, no MongoDB needed)
+npm test         # End-to-end API tests (in-memory fake store, no Supabase needed)
 ```
 
 ## Troubleshooting
@@ -371,7 +375,7 @@ Restart the backend after changing environment variables.
 
 ### The frontend cannot reach the API
 
-Check that the backend is running on port `5001`. By default the frontend uses the same-origin `/api` path and Vite proxies it to `http://localhost:5001`, so no `FE/.env` is required. In production, confirm the deployment is the single root project described above and that `MONGO_URI`/`JWT_SECRET` are set (a missing variable returns a clear `503 Server is not configured`).
+Check that the backend is running on port `5001`. By default the frontend uses the same-origin `/api` path and Vite proxies it to `http://localhost:5001`, so no `FE/.env` is required. In production, confirm the deployment is the single root project described above and that `SUPABASE_URL`/`SUPABASE_SERVICE_ROLE_KEY`/`JWT_SECRET` are set (a missing variable returns a clear `503 Server is not configured`).
 
 ### Protected requests return 401 or 403
 
@@ -379,7 +383,7 @@ Register or log in again and confirm that the access token exists in browser sto
 
 ### Organization or board data is empty
 
-Confirm that MongoDB is reachable through `MONGO_URI`. Also confirm that the logged-in user is a member of the organization; board and card access is membership-based.
+Confirm that `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` point at the project where `supabase/schema.sql` was run. Also confirm that the logged-in user is a member of the organization; board and card access is membership-based.
 
 ## Project status and considerations
 

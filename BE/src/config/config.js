@@ -3,7 +3,8 @@ const dotenv = require('dotenv');
 dotenv.config();
 
 const config = {
-    MONGO_URI: process.env.MONGO_URI,
+    SUPABASE_URL: process.env.SUPABASE_URL,
+    SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
     JWT_SECRET: process.env.JWT_SECRET,
 };
 

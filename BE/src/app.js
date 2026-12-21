@@ -69,7 +69,7 @@ app.get('/api/health', (req, res) => {
 });
 
 // Fail quickly and clearly when deployment env vars are missing, instead of
-// letting auth fail silently (JWT sign/verify) or Mongoose buffer requests.
+// letting auth fail silently (JWT sign/verify) or database calls error obscurely.
 app.use('/api', (req, res, next) => {
   const missing = missingConfig();
   if (missing.length) {
