@@ -24,11 +24,17 @@ app.use(helmet());
 //   1. Same-origin requests: the browser Origin host matches the Host the
 //      request was sent to (frontend + /api served by one Vercel project).
 //      CORS exists to restrict *cross*-origin calls, so these pass.
-//   2. This app's own Vercel domains (flow-board-*.vercel.app): covers the
-//      proxied deployment, where the frontend domain (e.g.
-//      flow-board-sable.vercel.app) differs from the backend deployment
-//      domain (flow-board-server-main-01.vercel.app) that receives the
-//      request, plus git/preview deployments of this project.
+//   2. This project's Vercel *preview* URLs over https:
+//        https://flow-board-<deployment-hash>-<team>.vercel.app
+//        https://flow-board-git-<branch>-<team>.vercel.app
+//      Preview URLs are ephemeral (a new hash per deployment), so they can
+//      never be enumerated in CLIENT_URL. Only those preview shapes match:
+//      a bare flow-board-<name>.vercel.app (a production alias such as
+//      flow-board-sable.vercel.app, or anyone else's project) is NOT
+//      allowed by pattern — production domains go through the exact
+//      CLIENT_URL match above. This covers the proxied deployment, where
+//      the frontend domain differs from the backend deployment domain
+//      (flow-board-server-main-01.vercel.app) that receives the request.
 const allowedOrigins = [
   'http://127.0.0.1:3000',
   'http://localhost:3000',
@@ -41,7 +47,7 @@ const allowedOrigins = [
   .map((origin) => origin.trim().replace(/\/$/, ''))
   .filter(Boolean);
 
-const ownVercelDomain = /^https:\/\/flow-board(?:-[a-z0-9-]+)?\.vercel\.app$/i;
+const ownVercelPreviewDomain = /^https:\/\/flow-board-(?:git-[a-z0-9-]+|[a-z0-9]{6,}-[a-z0-9-]+)\.vercel\.app$/i;
 
 function isAllowedOrigin(origin, req) {
   if (!origin) return true;
@@ -54,7 +60,7 @@ function isAllowedOrigin(origin, req) {
   }
   const host = req.get('host');
   if (host && originHost === host) return true;
-  return ownVercelDomain.test(origin);
+  return ownVercelPreviewDomain.test(origin);
 }
 
 // The cors `origin` callback does not receive the request, so build the
