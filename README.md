@@ -322,11 +322,9 @@ cd BE
 NODE_ENV=production npm start
 ```
 
-Deploy the frontend as **one Vercel project from the repository root**. The root `vercel.json` builds the Vite app and proxies same-origin `/api/*` requests to the existing backend deployment at `https://flow-board-server-main-01.vercel.app`, falling back to the SPA entry point for deep links such as `/app/organizations`. Proxying keeps the HTTP-only refresh cookie first-party in the browser and needs no CORS configuration. (An identical `FE/vercel.json` covers projects whose Root Directory is `FE/`.)
+Deploy as **one Vercel project from the repository root** (`omrajnexus31173/Flow-Board` @ `main`, Root Directory `./`). The root `vercel.json` builds the Vite app into `FE/dist` and routes `/api/*` to this repo's own serverless function (`api/index.js` → `BE/`, Supabase-backed), falling back to the SPA entry point for deep links such as `/app/organizations`. Frontend and API are same-origin, so the HTTP-only refresh cookie stays first-party and every deployment domain (production, preview, custom) is allowed by the backend's same-origin CORS rule — no `CLIENT_URL` configuration needed. The former standalone backend deployment (`flow-board-server-main-01.vercel.app`) is no longer used and can be paused or deleted. (`FE/vercel.json` remains only as a fallback for projects whose Root Directory is `FE/`; it proxies `/api` to the production deployment above.)
 
-The in-repo backend (`BE/` + `api/index.js`, Supabase-backed) remains the source of truth for redeploying that backend. To serve `/api` from this project's own function instead of the external backend, change the rewrite destination to `/api/index` and set the environment variables below on this project.
-
-**Backend CORS:** the backend must allow the frontend's origin, or browsers get `403 Origin is not allowed` on auth calls. Current backend code allows same-origin requests, exact `CLIENT_URL` entries (this is how the stable production domain, e.g. `https://flow-board-sable.vercel.app`, is allowlisted on the backend project), and this project's https Vercel *preview* URL shapes (`flow-board-<deployment-hash>-<team>.vercel.app` and `flow-board-git-<branch>-<team>.vercel.app`), which are ephemeral per deployment and cannot be enumerated in `CLIENT_URL`. Bare `flow-board-<name>.vercel.app` domains are not allowed by pattern. If the backend deployment is still running an older build, redeploy it from `main`; if it cannot be updated, set `CLIENT_URL=https://flow-board-sable.vercel.app` on the **backend** Vercel project (Settings → Environment Variables) and redeploy it — that only fixes that exact production origin, not future preview URLs.
+**Backend CORS:** the backend must allow the frontend's origin, or browsers get `403 Origin is not allowed` on auth calls. In this single-project deployment requests are same-origin, which the backend always allows. As defense-in-depth for split deployments it also allows exact `CLIENT_URL` entries and this project's https Vercel preview URL shapes (`flow-board-<deployment-hash>-<team>.vercel.app`, `flow-board-git-<branch>-<team>.vercel.app`); bare `flow-board-<name>.vercel.app` domains are not allowed by pattern, and unknown cross-site origins still get 403.
 
 | Setting | Value |
 | --- | --- |
@@ -336,34 +334,25 @@ The in-repo backend (`BE/` + `api/index.js`, Supabase-backed) remains the source
 | Build Command | `npm --prefix FE install && npm --prefix FE run build` |
 | Output Directory | `FE/dist` |
 
-These settings are already committed in the root `vercel.json`, so importing the repo into Vercel is enough. While `/api` proxies to the existing backend deployment, no environment variables are needed on the frontend project (that backend's env vars live on its own Vercel project). If you switch the rewrite back to this project's Supabase function (`/api/index`), set these variables (Project → Settings → Environment Variables → Production, then redeploy):
+These settings are already committed in the root `vercel.json`, so importing the repo into Vercel is enough. Set these two secrets on the project (Settings → Environment Variables → Production, then redeploy):
 
-- `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`: from your Supabase project (Dashboard → Project Settings → API). Make sure `supabase/schema.sql` has been run in the project's SQL Editor. The service-role key is a server secret — set it only as a server environment variable, never with a `VITE_` prefix.
+- `SUPABASE_SERVICE_ROLE_KEY`: from the Supabase `flow-board` project (Dashboard → Project Settings → API → `service_role` secret). Server-only — never commit it to git and never use a `VITE_` prefix. The schema (`supabase/schema.sql`) is already applied to that project.
 - `JWT_SECRET`: a long, random signing secret (`openssl rand -hex 32`).
 
-`NODE_ENV=production` is set by Vercel automatically. `CLIENT_URL` is not needed on the *frontend* project for this deployment (see the backend CORS note above). Never put backend secrets in frontend environment variables (no `VITE_`-prefixed secrets).
+`SUPABASE_URL` is already committed in the root `vercel.json` `env` block (public value `https://qicxdbsbmitsdflerfev.supabase.co`). If `/api/health` ever returns the 503 "Server is not configured" response, also add `SUPABASE_URL` in the dashboard with that value and redeploy.
 
-The backend is deployed as its own Vercel project (Root Directory `BE`, see `BE/vercel.json`), and the frontend project proxies `/api` to it (see the rewrite in the root `vercel.json`). Alternatively, the single-project deployment described above (frontend + `/api/index` function in one project) also works and needs no `CLIENT_URL`.
+`NODE_ENV=production` is set by Vercel automatically. Never put backend secrets in frontend (`VITE_`-prefixed) environment variables.
 
-#### Redeploying the two live projects
+The backend can also be deployed as its own Vercel project (Root Directory `BE`, see `BE/vercel.json` → `BE/api/index.js`) for a split deployment, but the live site uses the single-project setup above.
 
-Both projects track this repo's `main` branch:
+#### Redeploying the live site (one project)
 
-| Project domain | Root Directory | Notes |
-| --- | --- | --- |
-| `flow-board-sable.vercel.app` (frontend) | `./` (repo root) | Builds `FE/` and proxies `/api/*` to the backend project. Root Directory `FE/` (`FE/vercel.json`) is equivalent. |
-| `flow-board-server-main-01.vercel.app` (backend) | `BE/` | `BE/vercel.json` rewrites all requests to the Express app via `BE/api/index.js`. |
+1. Connect the Vercel project to `omrajnexus31173/Flow-Board` @ `main`, Root Directory `./`.
+2. Set `SUPABASE_SERVICE_ROLE_KEY` and `JWT_SECRET` (Production) as above.
+3. Redeploy, then check `https://<deployment-domain>/api/health` returns `{"message":"Flow Board API is running"}`.
+4. Hard-refresh (Ctrl+Shift+R), test signup/login, create an organization.
 
-Backend project environment variables (Production — set before redeploying; values from the Supabase dashboard → Project Settings → API, never committed to git):
-
-- `SUPABASE_URL` — `https://qicxdbsbmitsdflerfev.supabase.co`
-- `SUPABASE_SERVICE_ROLE_KEY` — service-role secret (server-only)
-- `JWT_SECRET` — long random string (`openssl rand -hex 32`)
-- `CLIENT_URL` — `https://flow-board-sable.vercel.app` (exact production frontend origin; preview URLs are handled by code pattern)
-
-Steps: connect/reconnect both projects to `omrajnexus31173/Flow-Board` @ `main` with the root directories above → set the backend env vars → redeploy the **backend** first and check `https://flow-board-server-main-01.vercel.app/api/health` → redeploy the **frontend** → hard-refresh (Ctrl+Shift+R) and test login on the production domain.
-
-Note: switching the backend to this codebase also switches it to the Supabase database (schema in `supabase/schema.sql`, already applied to the `flow-board` Supabase project) — accounts/data from any previous MongoDB backend are not carried over, so users register fresh.
+Note: accounts/data from the former MongoDB backend are not carried over — users register fresh on the Supabase database.
 
 ## Available scripts
 
